@@ -17,7 +17,7 @@ Ported from [GhostLock-GOT-W29](https://github.com/zzzxxxxxxxxxx/GhostLock-GOT-W
 | `--simple-root --fake-lock-window --detach` | ✅ `LEGAL ROOT uid=0 euid=0 ctx=u:r:shell:s0` |
 | `--su-server` broker `@gl_su` → `--rsh id` | ✅ `uid=0(root) gid=0(root) ...` |
 | `--selinux-relax` | ✅ both leaf writes ok (selinux_state.initialized=0, avc threshold=0) |
-| KernelSU | ❌ no prebuilt ko for 4.19.157 Huawei; needs own build (see below) |
+| KernelSU (late-load) | ✅ own `kernelsu.ko` + manager v3.3.2 → **Working [Jailbreak mode]** (see `ksu/`) |
 
 Root is **RAM-only** (lost on reboot). The simple-root cred is uid 0 but
 `cap_eff=0` and SELinux stays `u:r:shell:s0` — enough for `uid=0` but DAC/SELinux
@@ -44,6 +44,13 @@ adb shell -t /data/local/tmp/ghostlock_exe --rsh-shell     # interactive root sh
 
 # 4) SELinux relax (optional; zeroes selinux_state.initialized + avc threshold)
 adb shell /data/local/tmp/ghostlock_exe --selinux-relax --probe-cycle --no-rt --attempts 1
+
+# 5) KernelSU late-load (jailbreak mode) — full flow in ksu/README.md / ksu/ksu_jb.sh
+adb shell /data/local/tmp/kotool reloc /data/local/tmp/kernelsu.ko \
+    /data/local/tmp/syms_hw_27.txt <slide> /data/local/tmp/su_rt.ko
+adb shell /data/local/tmp/ghostlock_exe --insmod /data/local/tmp/su_rt.ko \
+    --fake-lock-window --detach --probe-cycle --no-rt --attempts 1 \
+    --leak-timeout 60 --fsync --log-file /data/local/tmp/gl-insmod.log &
 ```
 
 ## STG-AL00 offsets
@@ -98,6 +105,10 @@ $CC -O2 -fPIE -pie -Wall -Wextra -Isrc -Wno-unused-parameter -Wno-sign-compare \
 - `src/perf.c` — `STEXT_LINK/ETEXT_LINK`, `perf_sym_rvas[]`, and the
   `__schedule` register slot **x27 → x25** (STG-AL00: `mrs x25, SP_EL0` at +0x40;
   the `ldr w8,[x26,#0x50]!` bump is on x26, not x25).
+- `--insmod PATH` mode — KernelSU late-load: prep leaf writes
+  (`slide_run_insmod_prep`), P50-style cred prep (`slide_run_ksu_cred_prep`:
+  uid 0 + `cap_effective` + `cred->security` → zero blob), `init_module` from
+  memory, ksud install, `slide_run_selinux_restore` (initialized = 1), park.
 
 ## Pitfalls
 
@@ -115,16 +126,26 @@ $CC -O2 -fPIE -pie -Wall -Wextra -Isrc -Wno-unused-parameter -Wno-sign-compare \
   returns allow-all, but context lookups start failing (dmesg: "called before
   initial load_policy on unknown SID"); not a full permissive (CONFIG_SECURITY_SELINUX_DEVELOP=n).
 
-## KernelSU (not done)
+## KernelSU (late-load / jailbreak mode)
 
-- `CONFIG_MODVERSIONS=y`, `CONFIG_MODULE_SIG_FORCE=y` → need `sig_enforce=0`
-  (`0xffffff800a60ba98`) and a ko with matching CRCs/vermagic.
-- No prebuilt KernelSU ko exists for Huawei 4.19.157 (KernelSU_on_Huawei has no
-  STG/4.19 assets; DCO-AL00's ko is 5.10.136; GOT-W29 leaves KernelSU as TODO).
-- Building one needs the Huawei 4.19.157 source (the 4.0.0 opensource tarball is
-  4.19.157) + the device config (extracted from Image: IKCONFIG, `hw_config.txt`).
-- The simple-root cred has `cap_eff=0`; insmod needs CAP_SYS_MODULE
-  (e.g. via a cap write or `--escalate`-style init_cred swap).
+`ghostlock_exe --insmod <relocated kernelsu.ko>` loads a `4.19.157-perf+`
+KernelSU module after boot; the KernelSU **v3.3.2** manager shows
+**Working [Jailbreak mode]**. Full recipe, files and caveats: **`ksu/README.md`**.
+
+Short version:
+- ko: [xpad2-ksu-lateload](https://github.com/yoyicue/xpad2-ksu-lateload)
+  (`CONFIG_KSU_LEGACY_4_19`) built against the Huawei 4.19.157 source +
+  device config, `__versions` CRCs from the device vmlinux `__kcrctab`
+  (generated `Module.symvers`), vermagic `4.19.157-perf+`, 27 non-exported
+  symbols → `SHN_ABS` via `kotool reloc` + `ksu/syms_hw_27.txt`.
+- load: leaf-zero `sig_enforce` / `modules_disabled` / `module_blacklist` /
+  `selinux_state.initialized`; P50-style cred prep (uid 0 via `setresuid`,
+  `cap_effective` ← pointer value with CAP_SYS_MODULE|CAP_DAC_OVERRIDE,
+  `cred->security` ← zero blob → sid 0 → AVC miss → allow-all);
+  `init_module` from memory; copy ksud → `/data/adb/ksud`; restore
+  `selinux_state.initialized` = 1.
+- residue: manager banner "Kernel update required" — kernel UAPI 2 (xpad2
+  fork) vs manager UAPI 7; `su` needs the (empty) allowlist.
 
 ## Credits
 

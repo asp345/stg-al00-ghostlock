@@ -71,6 +71,7 @@ struct ghostlock_opts {
   int verify_all;          /* write + leaf + read + restore                */
   int restore_bootid;      /* restore boot_id data pointer after a crash  */
   int escalate;            /* leak our task + point cred at init_cred     */
+  const char *insmod_path; /* --insmod PATH: escalate then finit_module   */
   int simple_root;         /* uid/gid edit + setresuid, retain shell SID  */
   int bench;               /* --bench N: success-rate measurement         */
   int harden;              /* leaf-zero panic_on_oops (risk reduction)    */
@@ -147,6 +148,10 @@ int slide_run_escalate(void);
 int slide_run_simple_root(void);
 int slide_run_bench(int n);
 int slide_run_harden(void);
+int slide_run_sigoff(void);
+int slide_run_insmod_prep(void);
+int slide_run_ksu_cred_prep(void);
+int slide_run_selinux_restore(void);
 int slide_run_selinux_relax(void);
 
 /* ------------------------------------------------------------------ */
